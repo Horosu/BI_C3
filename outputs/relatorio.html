@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relatorio Projeto C3 - Clima x Agronegocio</title>
+<style>
+body { font-family: Arial, Helvetica, sans-serif; margin: 40px; color: #222; line-height: 1.55; }
+h1, h2, h3 { color: #1a3b5d; }
+h1 { border-bottom: 2px solid #1a3b5d; padding-bottom: 6px; }
+table { border-collapse: collapse; margin: 14px 0; }
+th, td { border: 1px solid #999; padding: 6px 10px; text-align: left; }
+th { background: #e8eef7; }
+img { max-width: 100%; height: auto; display: block; margin: 14px 0; }
+.legenda { font-size: 0.9em; color: #555; margin-top: 2px; }
+hr { border: none; border-top: 1px solid #ccc; margin: 28px 0; }
+ul { margin: 8px 0; }
+</style>
+</head>
+<body>
+<h1>Projeto C3 - Pipeline de Clima x Agronegocio</h1>
+<p>Relatorio do projeto final de KDD, estruturado nas fases da metodologia CRISP-DM. Reune o entendimento do problema, os dados, o processo de ETL, a modelagem, a avaliacao e as conclusoes para o agronegocio.</p>
+<h2>Requisito -&gt; Onde foi atendido</h2>
+<table class="tabela">
+<thead><tr>
+<th>Requisito</th><th>Onde foi atendido</th>
+</tr></thead><tbody>
+<tr><td>Extract (API + fallback sintetico + cache)</td><td>src/extract.py | Secao 3</td></tr>
+<tr><td>Transform (limpeza, variaveis derivadas, agregacoes)</td><td>src/transform.py | Secao 3</td></tr>
+<tr><td>Load (Data Warehouse em SQLite)</td><td>src/load.py | Secao 3</td></tr>
+<tr><td>Mineracao de dados</td><td>src/mining.py | Secoes 4 e 5</td></tr>
+<tr><td>Visualizacao e painel resumo</td><td>src/viz.py | Secoes 2, 5 e 6</td></tr>
+<tr><td>Relatorio final integrando o pipeline</td><td>src/report.py | este documento</td></tr>
+<tr><td>Ciclo KDD completo</td><td>main.py + modulos de src/ | todo o relatorio</td></tr>
+<tr><td>Metodologia CRISP-DM</td><td>estrutura deste relatorio (Secoes 1 a 6)</td></tr>
+<tr><td>Pre-processamento (ausentes, normalizacao, discretizacao, PCA)</td><td>transform.py e mining.py | Secoes 3 e 5</td></tr>
+<tr><td>Clusterizacao (k-Means + hierarquica)</td><td>mining.py | Secoes 4 e 5</td></tr>
+<tr><td>Classificacao (Arvore, k-NN, Naive Bayes)</td><td>mining.py | Secao 5</td></tr>
+<tr><td>Regras de associacao (Apriori)</td><td>mining.py | Secao 5</td></tr>
+<tr><td>Silhueta e Davies-Bouldin</td><td>mining.py | Secao 5</td></tr>
+<tr><td>Matriz de confusao, acuracia, precisao, recall, F1</td><td>mining.py e viz.py | Secao 5</td></tr>
+<tr><td>Reprodutibilidade (random_state = 42)</td><td>config.py</td></tr>
+<tr><td>Ferramenta scikit-learn</td><td>mining.py</td></tr>
+</tbody></table>
+<hr>
+<h2>1. Entendimento do Negocio</h2>
+<p>O agronegocio brasileiro convive com uma enorme diversidade de climas: do semiarido quente e seco do Nordeste ao subtropical do Sul, passando pelo Cerrado e pelo tropical de altitude. Esse contraste afeta diretamente a escolha da cultura, o manejo da agua (irrigacao) e o risco de cada safra. Entender o perfil climatico de cada regiao produtora e, portanto, uma informacao valiosa para o planejamento agricola.</p>
+<p>O objetivo deste projeto e construir um pipeline de ETL e mineracao de dados que extrai series climaticas historicas de varias regioes agricolas, organiza essas informacoes em um Data Warehouse e aplica tecnicas de descoberta de conhecimento (KDD) para apoiar a decisao no campo.</p>
+<p>As perguntas analiticas que guiam o trabalho sao:</p>
+<ul><li>Quais regioes possuem perfil climatico parecido e podem ser agrupadas em zonas climaticas?</li><li>E possivel prever se um ano sera seco, normal ou chuvoso a partir de variaveis como temperatura, radiacao e evapotranspiracao?</li><li>Existem padroes que associem meses quentes e secos a ocorrencia de deficit hidrico?</li><li>Ha tendencia de aquecimento ao longo dos 25 anos analisados?</li></ul>
+<hr>
+<h2>2. Entendimento dos Dados</h2>
+<p>Os dados vem da API publica Open-Meteo (Historical Weather API), baseada na reanalise ERA5, que fornece series diarias globais sem lacunas, de forma gratuita e sem necessidade de cadastro.</p>
+<p>Foram analisadas 10 regioes agricolas, escolhidas para cobrir o maior leque climatico possivel, no periodo de 2000-01-01 a 2024-12-31 (25 anos completos), totalizando 91320 registros diarios. Cada regiao tem cultura principal e bioma associados, conforme definido em config.py.</p>
+<h3>Variaveis coletadas</h3>
+<table class="tabela">
+<thead><tr>
+<th>Variavel</th><th>Descricao</th>
+</tr></thead><tbody>
+<tr><td>temperatura_media</td><td>Temperatura media diaria (graus Celsius)</td></tr>
+<tr><td>temperatura_max</td><td>Temperatura maxima diaria (graus Celsius)</td></tr>
+<tr><td>temperatura_min</td><td>Temperatura minima diaria (graus Celsius)</td></tr>
+<tr><td>precipitacao</td><td>Precipitacao acumulada no dia (mm)</td></tr>
+<tr><td>et0</td><td>Evapotranspiracao de referencia FAO (mm)</td></tr>
+<tr><td>radiacao</td><td>Radiacao solar de ondas curtas (MJ/m2)</td></tr>
+<tr><td>vento_max</td><td>Velocidade maxima do vento a 10 m (km/h)</td></tr>
+<tr><td>umidade</td><td>Umidade relativa media do ar (%)</td></tr>
+</tbody></table>
+<h3>Estatisticas descritivas do perfil climatico</h3>
+<p>A tabela abaixo resume as normais climatologicas das regioes (media dos 25 anos), trazendo a distribuicao de cada atributo usado na mineracao.</p>
+<table class="dataframe tabela">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>count</th>
+      <th>mean</th>
+      <th>std</th>
+      <th>min</th>
+      <th>25%</th>
+      <th>50%</th>
+      <th>75%</th>
+      <th>max</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>temperatura_media</th>
+      <td>10.0</td>
+      <td>23.3</td>
+      <td>3.4</td>
+      <td>17.7</td>
+      <td>21.1</td>
+      <td>25.0</td>
+      <td>25.4</td>
+      <td>27.0</td>
+    </tr>
+    <tr>
+      <th>amplitude_termica</th>
+      <td>10.0</td>
+      <td>7.3</td>
+      <td>2.8</td>
+      <td>3.7</td>
+      <td>5.4</td>
+      <td>6.1</td>
+      <td>8.7</td>
+      <td>12.9</td>
+    </tr>
+    <tr>
+      <th>precipitacao_total</th>
+      <td>10.0</td>
+      <td>1133.5</td>
+      <td>486.5</td>
+      <td>259.3</td>
+      <td>1082.3</td>
+      <td>1193.3</td>
+      <td>1341.0</td>
+      <td>1900.2</td>
+    </tr>
+    <tr>
+      <th>et0_total</th>
+      <td>10.0</td>
+      <td>1580.7</td>
+      <td>316.3</td>
+      <td>1155.4</td>
+      <td>1405.2</td>
+      <td>1580.4</td>
+      <td>1618.7</td>
+      <td>2171.1</td>
+    </tr>
+    <tr>
+      <th>balanco_hidrico</th>
+      <td>10.0</td>
+      <td>-447.2</td>
+      <td>783.9</td>
+      <td>-1765.7</td>
+      <td>-478.8</td>
+      <td>-355.2</td>
+      <td>-195.1</td>
+      <td>704.2</td>
+    </tr>
+    <tr>
+      <th>indice_sazonalidade_chuva</th>
+      <td>10.0</td>
+      <td>0.9</td>
+      <td>0.3</td>
+      <td>0.4</td>
+      <td>0.9</td>
+      <td>1.0</td>
+      <td>1.0</td>
+      <td>1.4</td>
+    </tr>
+    <tr>
+      <th>meses_secos</th>
+      <td>10.0</td>
+      <td>5.3</td>
+      <td>3.1</td>
+      <td>0.4</td>
+      <td>4.7</td>
+      <td>5.6</td>
+      <td>5.9</td>
+      <td>10.0</td>
+    </tr>
+    <tr>
+      <th>meses_deficit</th>
+      <td>10.0</td>
+      <td>7.3</td>
+      <td>2.9</td>
+      <td>3.1</td>
+      <td>6.8</td>
+      <td>7.2</td>
+      <td>7.6</td>
+      <td>12.0</td>
+    </tr>
+    <tr>
+      <th>gdd_anual</th>
+      <td>10.0</td>
+      <td>4916.3</td>
+      <td>1246.6</td>
+      <td>2925.3</td>
+      <td>4061.7</td>
+      <td>5482.5</td>
+      <td>5773.9</td>
+      <td>6209.2</td>
+    </tr>
+    <tr>
+      <th>radiacao_media</th>
+      <td>10.0</td>
+      <td>18.1</td>
+      <td>1.8</td>
+      <td>14.7</td>
+      <td>17.2</td>
+      <td>18.5</td>
+      <td>18.7</td>
+      <td>20.7</td>
+    </tr>
+    <tr>
+      <th>umidade_media</th>
+      <td>10.0</td>
+      <td>69.4</td>
+      <td>6.6</td>
+      <td>58.0</td>
+      <td>68.9</td>
+      <td>70.0</td>
+      <td>72.6</td>
+      <td>78.1</td>
+    </tr>
+  </tbody>
+</table>
+<h3>Perfil resumido por regiao</h3>
+<table class="dataframe tabela">
+  <thead>
+    <tr style="text-align: right;">
+      <th>regiao</th>
+      <th>uf</th>
+      <th>bioma</th>
+      <th>temperatura_media</th>
+      <th>precipitacao_total</th>
+      <th>et0_total</th>
+      <th>balanco_hidrico</th>
+      <th>meses_secos</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Sorriso</td>
+      <td>MT</td>
+      <td>Cerrado</td>
+      <td>25.6</td>
+      <td>1352.3</td>
+      <td>1533.8</td>
+      <td>-181.5</td>
+      <td>4.8</td>
+    </tr>
+    <tr>
+      <td>Petrolina</td>
+      <td>PE</td>
+      <td>Semiarido</td>
+      <td>26.6</td>
+      <td>405.4</td>
+      <td>2171.1</td>
+      <td>-1765.7</td>
+      <td>9.1</td>
+    </tr>
+    <tr>
+      <td>Passo Fundo</td>
+      <td>RS</td>
+      <td>Subtropical</td>
+      <td>17.7</td>
+      <td>1900.2</td>
+      <td>1196.0</td>
+      <td>704.2</td>
+      <td>0.6</td>
+    </tr>
+    <tr>
+      <td>Ribeirao Preto</td>
+      <td>SP</td>
+      <td>Tropical</td>
+      <td>23.0</td>
+      <td>1307.3</td>
+      <td>1543.2</td>
+      <td>-235.8</td>
+      <td>4.6</td>
+    </tr>
+    <tr>
+      <td>Barreiras</td>
+      <td>BA</td>
+      <td>Cerrado</td>
+      <td>25.0</td>
+      <td>1124.8</td>
+      <td>1618.8</td>
+      <td>-494.0</td>
+      <td>6.0</td>
+    </tr>
+    <tr>
+      <td>Varginha</td>
+      <td>MG</td>
+      <td>Sul de Minas</td>
+      <td>20.5</td>
+      <td>1068.2</td>
+      <td>1362.3</td>
+      <td>-294.1</td>
+      <td>5.4</td>
+    </tr>
+    <tr>
+      <td>Rio Verde</td>
+      <td>GO</td>
+      <td>Cerrado</td>
+      <td>25.0</td>
+      <td>1184.3</td>
+      <td>1617.7</td>
+      <td>-433.3</td>
+      <td>5.7</td>
+    </tr>
+    <tr>
+      <td>Chapeco</td>
+      <td>SC</td>
+      <td>Subtropical</td>
+      <td>18.0</td>
+      <td>1531.0</td>
+      <td>1155.4</td>
+      <td>375.5</td>
+      <td>0.4</td>
+    </tr>
+    <tr>
+      <td>Mossoro</td>
+      <td>RN</td>
+      <td>Semiarido</td>
+      <td>27.0</td>
+      <td>259.3</td>
+      <td>1990.2</td>
+      <td>-1730.8</td>
+      <td>10.0</td>
+    </tr>
+    <tr>
+      <td>Dourados</td>
+      <td>MS</td>
+      <td>Cerrado/transicao</td>
+      <td>25.0</td>
+      <td>1202.2</td>
+      <td>1618.4</td>
+      <td>-416.2</td>
+      <td>5.8</td>
+    </tr>
+  </tbody>
+</table>
+<p>O climograma mostra, para cada regiao, a chuva mensal (barras) e a temperatura media (linha), evidenciando os regimes de seca e de chuva.</p>
+<img src="figuras/climograma.png" alt="Climograma por regiao"><p class="legenda">Climograma por regiao</p>
+<p>O mapa de calor de correlacao ajuda a entender como as variaveis climaticas se relacionam entre si.</p>
+<img src="figuras/heatmap_correlacao.png" alt="Mapa de calor de correlacao entre variaveis"><p class="legenda">Mapa de calor de correlacao entre variaveis</p>
+<hr>
+<h2>3. Preparacao dos Dados (ETL)</h2>
+<h3>Extract</h3>
+<p>A extracao baixa as series diarias de cada regiao via API Open-Meteo (ou gera dados sinteticos no modo offline), concatena tudo em um unico DataFrame longo e salva o bruto em data/raw/ como cache, evitando novas chamadas a cada execucao.</p>
+<h3>Transform</h3>
+<p>Na transformacao a data e convertida para datetime, sao criadas as colunas de ano e mes e os valores ausentes sao tratados. Em seguida sao calculadas as variaveis derivadas e geradas as agregacoes mensal, anual e o perfil por regiao.</p>
+<p>Principais variaveis derivadas:</p>
+<ul><li>GDD (graus-dia de crescimento): max(0, (Tmax + Tmin) / 2 - Tbase), com Tbase = 10 C.</li><li>dia_seco: indica se o dia teve chuva abaixo do limiar (1 mm).</li><li>deficit_diario: max(0, ET0 - precipitacao), a falta de agua do dia.</li><li>balanco_hidrico: chuva total menos ET0 (mensal e anual).</li><li>indice_sazonalidade_chuva: coeficiente de variacao das 12 chuvas mensais.</li><li>meses_secos e meses_deficit: contagens anuais de meses criticos.</li><li>amplitude_termica: diferenca entre o mes mais quente e o mais frio.</li></ul>
+<h3>Load</h3>
+<p>A carga cria um Data Warehouse em SQLite (outputs/clima_agro.db) com um modelo dimensional simples: a dimensao dim_regiao e as tabelas de fato/agregacao fato_clima_diario, clima_mensal, clima_anual e perfil_regiao, todas ligadas a dimensao pelo regiao_id. Ao final, o modulo executa e imprime uma consulta SQL de exemplo (top 3 regioes por deficit hidrico medio), comprovando que o DW e consultavel.</p>
+<hr>
+<h2>4. Modelagem</h2>
+<p>Foram aplicadas tres tarefas de mineracao, todas com as variaveis numericas padronizadas (StandardScaler) quando o algoritmo depende de distancia.</p>
+<h3>Clusterizacao (tarefa descritiva)</h3>
+<p>Agrupa as regioes pelo perfil climatico para descobrir zonas climaticas. Usa k-Means (com a escolha de k pelo metodo do cotovelo e pela silhueta) e tambem clusterizacao hierarquica (dendrograma). O PCA reduz os dados a duas dimensoes para visualizar os grupos. E a tarefa principal porque responde diretamente a pergunta sobre semelhanca entre regioes.</p>
+<h3>Classificacao (tarefa preditiva)</h3>
+<p>Tenta prever o regime hidrico do ano (seco, normal ou chuvoso) a partir de variaveis climaticas. O alvo vem da discretizacao da chuva total anual em tercis. Para evitar vazamento de dados, as variaveis preditoras NAO incluem a chuva nem nada derivado dela: usa temperatura, amplitude termica, ET0, radiacao, umidade e GDD. Comparam-se Arvore de Decisao, k-NN e Naive Bayes, os tres modelos citados na ementa.</p>
+<h3>Regras de associacao (descritiva)</h3>
+<p>Usa o algoritmo Apriori sobre os meses discretizados (temperatura, chuva, radiacao e deficit) para encontrar regras do tipo 'mes quente e seco -&gt; deficit hidrico', medindo suporte, confianca e lift. Complementa a analise mostrando padroes interpretaveis entre as condicoes climaticas.</p>
+<hr>
+<h2>5. Avaliacao</h2>
+<h3>Clusterizacao</h3>
+<p>O numero de grupos escolhido foi k = 3. A qualidade do agrupamento ficou em silhueta de 0.67 (quanto mais perto de 1, melhor a separacao) e indice de Davies-Bouldin de 0.37 (quanto menor, melhor). As duas componentes principais do PCA explicam cerca de 97.2% da variancia dos dados.</p>
+<table class="dataframe tabela">
+  <thead>
+    <tr style="text-align: right;">
+      <th>k</th>
+      <th>inercia</th>
+      <th>silhueta</th>
+      <th>davies_bouldin</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>2</td>
+      <td>48.25</td>
+      <td>0.53</td>
+      <td>0.49</td>
+    </tr>
+    <tr>
+      <td>3</td>
+      <td>11.28</td>
+      <td>0.67</td>
+      <td>0.37</td>
+    </tr>
+    <tr>
+      <td>4</td>
+      <td>4.80</td>
+      <td>0.60</td>
+      <td>0.45</td>
+    </tr>
+    <tr>
+      <td>5</td>
+      <td>2.94</td>
+      <td>0.49</td>
+      <td>0.35</td>
+    </tr>
+    <tr>
+      <td>6</td>
+      <td>1.67</td>
+      <td>0.46</td>
+      <td>0.29</td>
+    </tr>
+  </tbody>
+</table>
+<img src="figuras/cotovelo_silhueta.png" alt="Metodo do cotovelo e silhueta para a escolha de k"><p class="legenda">Metodo do cotovelo e silhueta para a escolha de k</p>
+<img src="figuras/pca_clusters.png" alt="Dispersao das regioes (PCA) colorida por cluster"><p class="legenda">Dispersao das regioes (PCA) colorida por cluster</p>
+<img src="figuras/dendrograma.png" alt="Dendrograma da clusterizacao hierarquica"><p class="legenda">Dendrograma da clusterizacao hierarquica</p>
+<h3>Classificacao</h3>
+<p>A tabela compara os tres modelos pela media da validacao cruzada estratificada (k = 5). As metricas de precisao, recall e F1 usam media macro, que trata as tres classes com o mesmo peso.</p>
+<table class="dataframe tabela">
+  <thead>
+    <tr style="text-align: right;">
+      <th>Modelo</th>
+      <th>Acuracia</th>
+      <th>Precisao</th>
+      <th>Recall</th>
+      <th>F1</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Arvore de Decisao</td>
+      <td>0.71</td>
+      <td>0.71</td>
+      <td>0.71</td>
+      <td>0.70</td>
+    </tr>
+    <tr>
+      <td>k-NN</td>
+      <td>0.74</td>
+      <td>0.78</td>
+      <td>0.74</td>
+      <td>0.75</td>
+    </tr>
+    <tr>
+      <td>Naive Bayes</td>
+      <td>0.69</td>
+      <td>0.75</td>
+      <td>0.69</td>
+      <td>0.69</td>
+    </tr>
+  </tbody>
+</table>
+<p>O melhor modelo foi k-NN (maior F1), que atingiu acuracia de 0.65 no conjunto de teste.</p>
+<p>Matriz de confusao do melhor modelo (linhas = real, colunas = previsto):</p>
+<table class="tabela">
+<thead><tr>
+<th>Real / Previsto</th><th>seco</th><th>normal</th><th>chuvoso</th>
+</tr></thead><tbody>
+<tr><td>seco</td><td>15</td><td>10</td><td>0</td></tr>
+<tr><td>normal</td><td>1</td><td>19</td><td>5</td></tr>
+<tr><td>chuvoso</td><td>0</td><td>10</td><td>15</td></tr>
+</tbody></table>
+<img src="figuras/matriz_confusao.png" alt="Matriz de confusao do melhor classificador"><p class="legenda">Matriz de confusao do melhor classificador</p>
+<p>Importancia das variaveis segundo a Arvore de Decisao:</p>
+<table class="dataframe tabela">
+  <thead>
+    <tr style="text-align: right;">
+      <th>Variavel</th>
+      <th>Importancia</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>umidade_media</td>
+      <td>0.585</td>
+    </tr>
+    <tr>
+      <td>amplitude_termica</td>
+      <td>0.172</td>
+    </tr>
+    <tr>
+      <td>et0_total</td>
+      <td>0.068</td>
+    </tr>
+    <tr>
+      <td>radiacao_media</td>
+      <td>0.067</td>
+    </tr>
+    <tr>
+      <td>gdd_anual</td>
+      <td>0.055</td>
+    </tr>
+    <tr>
+      <td>temperatura_media</td>
+      <td>0.053</td>
+    </tr>
+  </tbody>
+</table>
+<img src="figuras/importancia_variaveis.png" alt="Importancia das variaveis da Arvore de Decisao"><p class="legenda">Importancia das variaveis da Arvore de Decisao</p>
+<h3>Regras de associacao</h3>
+<p>Foram encontradas 127 regras com lift maior que 1. As principais (maior lift) aparecem abaixo.</p>
+<table class="dataframe tabela">
+  <thead>
+    <tr style="text-align: right;">
+      <th>Antecedente</th>
+      <th>Consequente</th>
+      <th>Suporte</th>
+      <th>Confianca</th>
+      <th>Lift</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>d, e, f, i, c, i, t, _, n, a, o, ,,&nbsp;&nbsp;, t, e, m, p, _, a, l, t, a</td>
+      <td>c, h, u, v, a, _, u, m, i, d, a, ,,&nbsp;&nbsp;, r, a, d, _, a, l, t, a</td>
+      <td>0.11</td>
+      <td>0.90</td>
+      <td>5.37</td>
+    </tr>
+    <tr>
+      <td>c, h, u, v, a, _, u, m, i, d, a, ,,&nbsp;&nbsp;, r, a, d, _, a, l, t, a</td>
+      <td>d, e, f, i, c, i, t, _, n, a, o, ,,&nbsp;&nbsp;, t, e, m, p, _, a, l, t, a</td>
+      <td>0.11</td>
+      <td>0.67</td>
+      <td>5.37</td>
+    </tr>
+    <tr>
+      <td>d, e, f, i, c, i, t, _, n, a, o, ,,&nbsp;&nbsp;, r, a, d, _, a, l, t, a</td>
+      <td>c, h, u, v, a, _, u, m, i, d, a, ,,&nbsp;&nbsp;, t, e, m, p, _, a, l, t, a</td>
+      <td>0.11</td>
+      <td>0.67</td>
+      <td>5.28</td>
+    </tr>
+    <tr>
+      <td>c, h, u, v, a, _, u, m, i, d, a, ,,&nbsp;&nbsp;, t, e, m, p, _, a, l, t, a</td>
+      <td>d, e, f, i, c, i, t, _, n, a, o, ,,&nbsp;&nbsp;, r, a, d, _, a, l, t, a</td>
+      <td>0.11</td>
+      <td>0.88</td>
+      <td>5.28</td>
+    </tr>
+    <tr>
+      <td>c, h, u, v, a, _, u, m, i, d, a, ,,&nbsp;&nbsp;, r, a, d, _, b, a, i, x, a</td>
+      <td>d, e, f, i, c, i, t, _, n, a, o, ,,&nbsp;&nbsp;, t, e, m, p, _, m, e, d, i, a</td>
+      <td>0.08</td>
+      <td>0.51</td>
+      <td>4.07</td>
+    </tr>
+    <tr>
+      <td>d, e, f, i, c, i, t, _, n, a, o, ,,&nbsp;&nbsp;, t, e, m, p, _, m, e, d, i, a</td>
+      <td>c, h, u, v, a, _, u, m, i, d, a, ,,&nbsp;&nbsp;, r, a, d, _, b, a, i, x, a</td>
+      <td>0.08</td>
+      <td>0.67</td>
+      <td>4.07</td>
+    </tr>
+    <tr>
+      <td>c, h, u, v, a, _, s, e, c, a, ,,&nbsp;&nbsp;, t, e, m, p, _, b, a, i, x, a</td>
+      <td>d, e, f, i, c, i, t, _, s, i, m, ,,&nbsp;&nbsp;, r, a, d, _, b, a, i, x, a</td>
+      <td>0.09</td>
+      <td>0.98</td>
+      <td>3.53</td>
+    </tr>
+    <tr>
+      <td>c, h, u, v, a, _, u, m, i, d, a, ,,&nbsp;&nbsp;, t, e, m, p, _, b, a, i, x, a</td>
+      <td>d, e, f, i, c, i, t, _, n, a, o, ,,&nbsp;&nbsp;, r, a, d, _, b, a, i, x, a</td>
+      <td>0.07</td>
+      <td>0.78</td>
+      <td>3.50</td>
+    </tr>
+    <tr>
+      <td>c, h, u, v, a, _, u, m, i, d, a, ,,&nbsp;&nbsp;, t, e, m, p, _, m, e, d, i, a</td>
+      <td>d, e, f, i, c, i, t, _, n, a, o, ,,&nbsp;&nbsp;, r, a, d, _, b, a, i, x, a</td>
+      <td>0.08</td>
+      <td>0.74</td>
+      <td>3.33</td>
+    </tr>
+    <tr>
+      <td>c, h, u, v, a, _, m, o, d, e, r, a, d, a, ,,&nbsp;&nbsp;, r, a, d, _, a, l, t, a</td>
+      <td>d, e, f, i, c, i, t, _, s, i, m, ,,&nbsp;&nbsp;, t, e, m, p, _, a, l, t, a</td>
+      <td>0.11</td>
+      <td>0.68</td>
+      <td>3.28</td>
+    </tr>
+  </tbody>
+</table>
+<hr>
+<h2>6. Implantacao e Conclusao</h2>
+<h3>Zonas climaticas identificadas</h3>
+<p>Cada cluster pode ser lido como uma zona climatica, com implicacoes praticas para o manejo agricola. A tabela junta as regioes de cada grupo a sua interpretacao agronomica.</p>
+<table class="tabela">
+<thead><tr>
+<th>Zona</th><th>Regioes</th><th>Interpretacao</th>
+</tr></thead><tbody>
+<tr><td>Cluster 0</td><td>Sorriso, Ribeirao Preto, Barreiras, Varginha, Rio Verde, Dourados</td><td>Clima quente, com estacao seca marcada e chuva concentrada no verao; pede atencao ao calendario de plantio e a veranicos; tipico de soja e milho de sequeiro.</td></tr>
+<tr><td>Cluster 1</td><td>Petrolina, Mossoro</td><td>Clima quente, com seca severa e forte deficit hidrico; depende de irrigacao; indicado para fruticultura irrigada e culturas resistentes a seca.</td></tr>
+<tr><td>Cluster 2</td><td>Passo Fundo, Chapeco</td><td>Clima mais frio, de perfil subtropical, com chuva bem distribuida o ano todo; favorece graos de inverno e culturas sensiveis a seca, como o cafe.</td></tr>
+</tbody></table>
+<h3>Tendencia de temperatura</h3>
+<p>A analise da temperatura media anual ao longo dos 25 anos mostra a inclinacao da reta de regressao (em graus por decada), servindo como um indicio de aquecimento e gancho para a discussao de mudancas climaticas no campo.</p>
+<img src="figuras/tendencia_temperatura.png" alt="Tendencia da temperatura media anual por regiao"><p class="legenda">Tendencia da temperatura media anual por regiao</p>
+<h3>Recomendacoes para o agronegocio</h3>
+<ul><li>Priorizar irrigacao e culturas resistentes a seca nas zonas quentes e com deficit hidrico elevado.</li><li>Aproveitar as zonas com chuva bem distribuida e temperatura amena para culturas mais sensiveis, como o cafe.</li><li>Usar as zonas climaticas para planejar janelas de plantio e dimensionar o risco de safra por regiao.</li><li>Acompanhar a tendencia de temperatura para antecipar ajustes de manejo no medio prazo.</li></ul>
+<h3>Limitacoes e proximos passos</h3>
+<ul><li>O perfil usa medias de 25 anos; eventos extremos e a variabilidade ano a ano ficam suavizados.</li><li>Sao apenas 10 regioes, o que limita o tamanho da amostra para a classificacao.</li><li>Proximos passos: incluir mais regioes, testar outras variaveis (solo, altitude) e validar com especialistas agronomos.</li></ul>
+<p>O painel resumo reune os principais achados em uma unica figura.</p>
+<img src="figuras/painel_resumo.png" alt="Painel resumo dos principais achados"><p class="legenda">Painel resumo dos principais achados</p>
+</body>
+</html>
